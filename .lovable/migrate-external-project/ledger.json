@@ -1,0 +1,20 @@
+{
+  "source": "code-archive",
+  "artifact": "upsc-quiz.zip",
+  "capabilities": [
+    {"capability":"code","source":"Static HTML quiz and Python generator","outcome":"migrate","status":"in_progress","next_action":"Finish rebuilding the study experience in the existing app."},
+    {"capability":"schema","source":"No source database schema","outcome":"migrate","status":"verified","next_action":"Cloud tables now hold daily quizzes, private learner progress, job state, and importable history."},
+    {"capability":"records","source":"Browser-only progress backup is supported by the source, but no backup file was attached; quiz index is empty","outcome":"migrate","status":"pending","next_action":"After the preview is ready, ask for a JSON backup from the old site's Back up progress control."},
+    {"capability":"auth","source":"No source authentication or user export","outcome":"create_new","status":"pending","next_action":"Finish email-only learner sign-in and verify a signed-in session."},
+    {"capability":"authorization","source":"No source access-control rules","outcome":"create_new","status":"in_progress","next_action":"Verify learner progress policies through the app once sign-in is implemented."},
+    {"capability":"uploaded_file_bytes","source":"No app media or user-uploaded file content","outcome":"none_found","status":"verified","next_action":"None."},
+    {"capability":"external_providers","source":"The Hindu RSS and Google Gemini 3.8 Flash","outcome":"preserve","status":"pending","next_action":"Finish the RSS reader and secure Gemini generation through Lovable AI Gateway."},
+    {"capability":"public_endpoints","source":"No app API routes","outcome":"none_found","status":"verified","next_action":"None."},
+    {"capability":"callbacks","source":"No OAuth callbacks","outcome":"none_found","status":"verified","next_action":"None."},
+    {"capability":"webhooks","source":"No webhooks","outcome":"none_found","status":"verified","next_action":"None."},
+    {"capability":"schedules","source":"GitHub Actions schedules at 06:47 and 09:17 IST","outcome":"preserve","status":"pending","next_action":"Add the two daily Cloud schedules after the authenticated callback is implemented."},
+    {"capability":"secrets","source":"GEMINI_API_KEY (also optional GEMINI_MODEL) used by the source runner","outcome":"not_needed","status":"verified","next_action":"The same Gemini model is available through Lovable AI Gateway, so no separate key is needed."},
+    {"capability":"cutover","source":"GitHub Pages deployment","outcome":"replace","status":"pending","next_action":"Confirm production behavior in the Lovable preview before cutover."},
+    {"capability":"verification","source":"Static browser quiz and localStorage tracking","outcome":"rebuild","status":"pending","next_action":"After credits return, verify sign-in, a generated quiz, negative marking, saved progress, and backup import."}
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1796059782068,
+      "tag": "0000_daily_quiz_tracking",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796059978701,
+      "tag": "0001_quiz_automation_and_history",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796060065028,
+      "tag": "0002_harden_daily_quiz_runs",
+      "breakpoints": true
+    }
+  ]
+}

@@ -28,3 +28,6 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Project architecture
+- Keep shared quiz papers and learner-owned progress in Lovable Cloud, with quiz generation and scheduled callbacks inside TanStack server boundaries so private writes and model calls stay server-side.
