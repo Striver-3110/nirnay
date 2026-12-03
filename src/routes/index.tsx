@@ -1,23 +1,16 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { LearningDashboard } from "@/components/learning-dashboard";
 
-// The home route ships no og:image, so serve-time hosting can inject the
-// project's social preview (explicit og:image or latest screenshot).
 export const Route = createFileRoute("/")({
-  component: Index,
+  head: () => ({
+    meta: [
+      { title: "UPSC Daily Practice | Prelims study journal" },
+      { name: "description", content: "A daily UPSC Prelims practice paper with GS1–GS4 questions, negative marking, explanations, and a personal progress tracker." },
+      { property: "og:title", content: "UPSC Daily Practice" },
+      { property: "og:description", content: "Practice one UPSC Prelims paper each day, review your answers, and build a lasting study streak." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary_large_image" },
+    ],
+  }),
+  component: LearningDashboard,
 });
-
-// IMPORTANT: Replace this placeholder. See ./README.md for routing conventions.
-function Index() {
-  return (
-    <div
-      className="flex min-h-screen items-center justify-center"
-      style={{ backgroundColor: "#fcfbf8" }}
-    >
-      <img
-        data-lovable-blank-page-placeholder="REMOVE_THIS"
-        src="https://cdn.gpteng.co/blank-app-v1.svg"
-        alt="Your app will live here!"
-      />
-    </div>
-  );
-}
