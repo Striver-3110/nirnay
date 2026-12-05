@@ -2,7 +2,8 @@
 
 - [x] Inspect the uploaded quiz archive and confirm it contains no past quiz records.
 - [x] Enable Lovable Cloud and add the quiz/progress storage tables.
-- [x] Add UPSC negative-marking scoring rules and focused tests.
-- [ ] Build the daily UPSC practice dashboard, learner sign-in, and cloud-synced progress — waiting for Build credits.
-- [ ] Add AI question generation and the morning schedule — waiting for Build credits.
-- [ ] Verify a complete quiz attempt, persistence, and migration history — waiting for the preview.
+- [x] Build the daily practice dashboard, email-only sign-in, cloud progress, streaks, and backups.
+- [ ] Add the complete question taxonomy, tagged practice papers, and per-type/topic accuracy analysis.
+- [ ] Generate a daily multi-source current-affairs briefing and UPSC-pattern paper through Google AI Studio.
+- [ ] Store briefings with shared papers and activate the authenticated daily schedule.
+- [ ] Verify scoring analytics, saved paper/briefing reads, and the live preview.

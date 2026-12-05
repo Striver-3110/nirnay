@@ -25,6 +25,7 @@ export type Database = {
           status: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           attempts?: number
           error_category?: string | null
@@ -49,28 +50,32 @@ export type Database = {
       }
       daily_quizzes: {
         Row: {
+          briefing: NonNullable<Json>
           generated_at: string
           model: string
-          questions: Json
+          questions: NonNullable<Json>
           quiz_date: string
         }
+        ComputedFields: never
         Insert: {
+          briefing?: NonNullable<Json>
           generated_at?: string
           model: string
-          questions: Json
+          questions: NonNullable<Json>
           quiz_date: string
         }
         Update: {
+          briefing?: NonNullable<Json>
           generated_at?: string
           model?: string
-          questions?: Json
+          questions?: NonNullable<Json>
           quiz_date?: string
         }
         Relationships: []
       }
       user_daily_progress: {
         Row: {
-          answers: Json
+          answers: NonNullable<Json>
           completed: boolean
           completed_on: string | null
           id: string
@@ -78,8 +83,9 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
-          answers?: Json
+          answers?: NonNullable<Json>
           completed?: boolean
           completed_on?: string | null
           id?: string
@@ -88,7 +94,7 @@ export type Database = {
           user_id: string
         }
         Update: {
-          answers?: Json
+          answers?: NonNullable<Json>
           completed?: boolean
           completed_on?: string | null
           id?: string
@@ -108,7 +114,7 @@ export type Database = {
       }
       user_legacy_progress: {
         Row: {
-          answers: Json
+          answers: NonNullable<Json>
           completed: boolean
           completed_on: string | null
           id: string
@@ -118,8 +124,9 @@ export type Database = {
           total: number
           user_id: string
         }
+        ComputedFields: never
         Insert: {
-          answers?: Json
+          answers?: NonNullable<Json>
           completed?: boolean
           completed_on?: string | null
           id?: string
@@ -130,7 +137,7 @@ export type Database = {
           user_id: string
         }
         Update: {
-          answers?: Json
+          answers?: NonNullable<Json>
           completed?: boolean
           completed_on?: string | null
           id?: string
@@ -160,10 +167,20 @@ export type Database = {
             }
             Returns: boolean
           }
-      complete_daily_quiz_run: {
-        Args: { _model: string; _questions: Json; _quiz_date: string }
-        Returns: undefined
-      }
+      complete_daily_quiz_run:
+        | {
+            Args: {
+              _briefing: Json
+              _model: string
+              _questions: Json
+              _quiz_date: string
+            }
+            Returns: undefined
+          }
+        | {
+            Args: { _model: string; _questions: Json; _quiz_date: string }
+            Returns: undefined
+          }
       fail_daily_quiz_run: {
         Args: { _failure_kind: string; _quiz_date: string }
         Returns: undefined

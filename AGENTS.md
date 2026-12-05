@@ -31,3 +31,4 @@ use the editor.
 
 ## Project architecture
 - Keep shared quiz papers and learner-owned progress in Lovable Cloud, with quiz generation and scheduled callbacks inside TanStack server boundaries so private writes and model calls stay server-side.
+- Run daily research and Gemini generation through the linked server-side connector; validate question and briefing payloads before saving so the learner interface only consumes typed, public paper data.

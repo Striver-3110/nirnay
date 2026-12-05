@@ -22,6 +22,13 @@
       "when": 1796060065028,
       "tag": "0002_harden_daily_quiz_runs",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796473379840,
+      "tag": "0003_daily_quiz_briefings",
+      "breakpoints": true
     }
   ]
 }
