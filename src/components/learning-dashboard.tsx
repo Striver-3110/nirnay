@@ -120,7 +120,7 @@ export function LearningDashboard() {
   const summary = useMemo(() => summarizeAnswers(questions, answers), [answers, questions]);
   const completedDays = Object.values(progress).filter((entry) => entry.completed).length;
   const allAnswered = Object.values(progress).reduce((sum, entry) => sum + entry.answered, 0);
-  const allCorrect = Object.values(progress).reduce((sum, entry) => sum + entry.score, 0);
+  const allCorrect = Object.entries(progress).reduce((sum, [date, entry]) => sum + (quizzes[date] ? summarizeAnswers(quizzes[date].questions, entry.answers).correct : entry.score), 0);
   const accuracy = allAnswered ? Math.round((allCorrect / allAnswered) * 100) : 0;
   const streak = today ? streakLength(progress, today) : 0;
   const heatmapDates = useMemo(() => today ? Array.from({ length: 84 }, (_, i) => shiftIsoDate(today, i - 83)) : [], [today]);
@@ -404,8 +404,8 @@ export function LearningDashboard() {
             <div className="min-w-0"><p className="truncate text-sm font-bold uppercase tracking-[0.12em]">UPSC Daily</p><p className="hidden text-xs text-muted-foreground sm:block">Prelims practice journal</p></div>
           </div>
           <nav aria-label="Main views" className="flex items-center gap-1">
-            <Button variant={activeView === "practice" ? "secondary" : "ghost"} size="sm" onClick={() => setActiveView("practice")}><BookOpenCheck /><span className="hidden sm:inline">Practice</span></Button>
-            <Button variant={activeView === "progress" ? "secondary" : "ghost"} size="sm" onClick={() => setActiveView("progress")}><Activity /><span className="hidden sm:inline">Progress</span></Button>
+            <Button aria-label="Practice" title="Practice" variant={activeView === "practice" ? "secondary" : "ghost"} size="sm" onClick={() => setActiveView("practice")}><BookOpenCheck /><span className="hidden sm:inline">Practice</span></Button>
+            <Button aria-label="Progress" title="Progress" variant={activeView === "progress" ? "secondary" : "ghost"} size="sm" onClick={() => setActiveView("progress")}><Activity /><span className="hidden sm:inline">Progress</span></Button>
             <Button aria-label="Daily briefing" title="Daily briefing" variant={activeView === "briefing" ? "secondary" : "ghost"} size="sm" onClick={() => setActiveView("briefing")}><Sparkles /><span className="hidden sm:inline">Briefing</span></Button>
             <Button variant="ghost" size="icon" aria-label={darkMode ? "Switch to light theme" : "Switch to dark theme"} title={darkMode ? "Light theme" : "Dark theme"} onClick={() => setDarkMode((value) => !value)}>{darkMode ? <Sun /> : <Moon />}</Button>
           </nav>
