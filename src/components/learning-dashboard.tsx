@@ -9,15 +9,14 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { lovable } from "@/integrations/lovable";
 import { supabase } from "@/integrations/supabase/client";
-import { AnswerMapSchema, LegacyBackupSchema, formatLongDate, indiaDateString, parseAnswers, shiftIsoDate, type DailyQuiz, type GsPaper } from "@/lib/quiz-domain";
-import { summarizeAnswers } from "@/lib/scoring";
+import { LegacyBackupSchema, formatLongDate, indiaDateString, parseAnswers, questionTypeLabel, shiftIsoDate, type DailyQuiz, type GsPaper } from "@/lib/quiz-domain";
+import { accuracyBreakdown, summarizeAnswers } from "@/lib/scoring";
+import { mergeCloudProgress, type DayProgress, type ProgressMap } from "@/lib/progress-sync";
 import { generateTodayQuiz, getDailyQuiz } from "@/lib/quiz.functions";
 import { PRACTICE_QUESTIONS } from "@/lib/sample-quiz";
 
-type DayProgress = { answers: Record<string, number>; completed: boolean; completedOn: string | null; score: number; answered: number; total: number; bookmarks: number[] };
-type ProgressMap = Record<string, DayProgress>;
 type QuizMap = Record<string, DailyQuiz>;
-type ViewMode = "practice" | "progress";
+type ViewMode = "practice" | "progress" | "briefing";
 const STORAGE_KEY = "upsc-daily-progress-v1";
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -105,10 +104,16 @@ export function LearningDashboard() {
   const [quizLoading, setQuizLoading] = useState(false);
   const [cloudLoaded, setCloudLoaded] = useState(false);
   const [darkMode, setDarkMode] = useState(false);
+  const editedDates = useRef(new Set<string>());
+  const quizzesRef = useRef(quizzes);
+  const saveQueue = useRef(Promise.resolve());
+  const userId = user?.id;
+
+  useEffect(() => { quizzesRef.current = quizzes; }, [quizzes]);
 
   const activeQuiz = quizzes[selectedDate];
   const questions = activeQuiz?.questions ?? PRACTICE_QUESTIONS;
-  const isPracticeSet = !activeQuiz;
+  const isPracticeSet = !activeQuiz || activeQuiz.model === "practice-set";
   const day = progress[selectedDate] ?? emptyDay(questions.length);
   const answers = day.answers;
   const currentQuestion = questions[questionIndex] ?? questions[0];
@@ -119,6 +124,12 @@ export function LearningDashboard() {
   const accuracy = allAnswered ? Math.round((allCorrect / allAnswered) * 100) : 0;
   const streak = today ? streakLength(progress, today) : 0;
   const heatmapDates = useMemo(() => today ? Array.from({ length: 84 }, (_, i) => shiftIsoDate(today, i - 83)) : [], [today]);
+  const analyticsPapers = useMemo(() => Object.entries(progress).flatMap(([date, entry]) => {
+    const paper = quizzes[date];
+    return paper ? [{ questions: paper.questions, answers: entry.answers }] : [];
+  }), [progress, quizzes]);
+  const typeAccuracy = useMemo(() => accuracyBreakdown(analyticsPapers, "type"), [analyticsPapers]);
+  const topicAccuracy = useMemo(() => accuracyBreakdown(analyticsPapers, "topic"), [analyticsPapers]);
 
   useEffect(() => {
     const currentDate = indiaDateString();
@@ -144,7 +155,7 @@ export function LearningDashboard() {
     setQuizLoading(true);
     void loadQuiz({ data: { date: selectedDate } }).then((result) => {
       if (!active) return;
-      if (!result.isPractice) setQuizzes((current) => ({ ...current, [selectedDate]: result.quiz }));
+      setQuizzes((current) => ({ ...current, ...Object.fromEntries(result.archive.map((paper) => [paper.quiz_date, paper])), [selectedDate]: result.quiz }));
     }).catch(() => {
       if (active) toast.error("Couldn't load the saved paper. The practice set is ready.");
     }).finally(() => {
@@ -154,8 +165,8 @@ export function LearningDashboard() {
   }, [loadQuiz, selectedDate]);
 
   useEffect(() => {
-    if (!authReady || !user) {
-      setCloudLoaded(true);
+    if (!authReady || !userId) {
+      setCloudLoaded(false);
       return;
     }
     let active = true;
@@ -166,10 +177,11 @@ export function LearningDashboard() {
         supabase.from("user_legacy_progress").select("quiz_date,answers,score,total,completed,completed_on").order("quiz_date", { ascending: false }),
       ]);
       if (!active) return;
+      if (daily.error || legacy.error) throw new Error("Cloud progress read failed");
       const remote: ProgressMap = {};
       for (const row of daily.data ?? []) {
         const rowAnswers = parseAnswers(row.answers);
-        const quiz = quizzes[row.quiz_date];
+        const quiz = quizzesRef.current[row.quiz_date];
         remote[row.quiz_date] = {
           answers: rowAnswers,
           completed: row.completed,
@@ -177,7 +189,7 @@ export function LearningDashboard() {
           score: quiz ? summarizeAnswers(quiz.questions, rowAnswers).correct : 0,
           answered: Object.keys(rowAnswers).length,
           total: quiz?.questions.length ?? 10,
-          bookmarks: progress[row.quiz_date]?.bookmarks ?? [],
+          bookmarks: [],
         };
       }
       for (const row of legacy.data ?? []) {
@@ -190,38 +202,40 @@ export function LearningDashboard() {
           score: row.score,
           answered: Object.keys(rowAnswers).length || row.total,
           total: row.total,
-          bookmarks: progress[row.quiz_date]?.bookmarks ?? [],
+          bookmarks: [],
         };
       }
-      setProgress((current) => ({ ...current, ...remote }));
+      setProgress((current) => mergeCloudProgress(current, remote, editedDates.current, quizzesRef.current));
       setCloudLoaded(true);
     };
     void loadProgress().catch(() => {
       if (active) {
-        setCloudLoaded(true);
         toast.error("Cloud progress could not be loaded. This device's record is still safe.");
       }
     });
     return () => { active = false; };
-  }, [authReady, progress, quizzes, user]);
+  }, [authReady, userId]);
 
   useEffect(() => {
-    if (!user || !cloudLoaded || !selectedDate || !activeQuiz) return;
-    const current = progress[selectedDate] ?? emptyDay(questions.length);
-    void supabase.from("user_daily_progress").upsert({
-      user_id: user.id,
-      quiz_date: selectedDate,
-      answers: current.answers,
-      completed: current.completed,
-      completed_on: current.completedOn,
-      updated_at: new Date().toISOString(),
-    }, { onConflict: "user_id,quiz_date" }).then(({ error }) => {
-      if (error) toast.error("Cloud sync paused; your device still has this progress.");
+    if (!userId || !cloudLoaded) return;
+    const dirty = [...editedDates.current].flatMap((date) => {
+      const current = progress[date];
+      if (!current || !quizzes[date] || quizzes[date]?.model === "practice-set") return [];
+      return [{ user_id: userId, quiz_date: date, answers: current.answers, completed: current.completed, completed_on: current.completedOn, updated_at: new Date().toISOString() }];
     });
-  }, [activeQuiz, cloudLoaded, progress, questions.length, selectedDate, user]);
+    if (!dirty.length) return;
+    // Serialize writes so a slower, older answer cannot overwrite a newer choice.
+    saveQueue.current = saveQueue.current.then(async () => {
+      const { data: session } = await supabase.auth.getSession();
+      if (session.session?.user.id !== userId) return;
+      const { error } = await supabase.from("user_daily_progress").upsert(dirty, { onConflict: "user_id,quiz_date" });
+      if (error) toast.error("Cloud sync paused; your device still has this progress.");
+    }).catch(() => { toast.error("Cloud sync paused; your device still has this progress."); });
+  }, [cloudLoaded, progress, quizzes, userId]);
 
   const updateDay = (next: (current: DayProgress) => DayProgress) => {
     if (!selectedDate) return;
+    editedDates.current.add(selectedDate);
     setProgress((current) => ({ ...current, [selectedDate]: next(current[selectedDate] ?? emptyDay(questions.length)) }));
   };
 
@@ -354,6 +368,7 @@ export function LearningDashboard() {
         restored[date] = { answers: entry.answers, completed: entry.done, completedOn: entry.on ?? null, score: entry.score, answered: Object.keys(entry.answers).length || entry.total, total: entry.total, bookmarks: [] };
       }
       setProgress((current) => ({ ...current, ...restored }));
+      for (const [date] of entries) editedDates.current.add(date);
       if (user && entries.length) {
         const rows = entries.map(([date, entry]) => ({ user_id: user.id, quiz_date: date, answers: entry.answers, score: entry.score, total: entry.total, completed: entry.done, completed_on: entry.on ?? null }));
         const { error } = await supabase.from("user_legacy_progress").upsert(rows, { onConflict: "user_id,quiz_date" });
@@ -391,6 +406,7 @@ export function LearningDashboard() {
           <nav aria-label="Main views" className="flex items-center gap-1">
             <Button variant={activeView === "practice" ? "secondary" : "ghost"} size="sm" onClick={() => setActiveView("practice")}><BookOpenCheck /><span className="hidden sm:inline">Practice</span></Button>
             <Button variant={activeView === "progress" ? "secondary" : "ghost"} size="sm" onClick={() => setActiveView("progress")}><Activity /><span className="hidden sm:inline">Progress</span></Button>
+            <Button aria-label="Daily briefing" title="Daily briefing" variant={activeView === "briefing" ? "secondary" : "ghost"} size="sm" onClick={() => setActiveView("briefing")}><Sparkles /><span className="hidden sm:inline">Briefing</span></Button>
             <Button variant="ghost" size="icon" aria-label={darkMode ? "Switch to light theme" : "Switch to dark theme"} title={darkMode ? "Light theme" : "Dark theme"} onClick={() => setDarkMode((value) => !value)}>{darkMode ? <Sun /> : <Moon />}</Button>
           </nav>
           {user ? <Button variant="outline" size="sm" onClick={() => void handleSignOut()} title="Sign out"><LogOut /><span className="hidden sm:inline">Sign out</span></Button> : <Button size="sm" onClick={() => { setAuthMode("signin"); setAuthOpen(true); }}><LogIn />Sign in</Button>}
@@ -425,7 +441,7 @@ export function LearningDashboard() {
                     </div>
 
                     <div className="relative z-[1] px-4 py-5 sm:px-6 sm:py-7">
-                      {currentQuestion && <><div className="mb-4 flex flex-wrap items-center gap-2 text-xs text-muted-foreground"><span className="font-medium text-foreground">{currentQuestion.subject}</span><span>·</span><span>{currentQuestion.topic}</span></div><p className="whitespace-pre-line text-[15px] leading-7 sm:text-base">{currentQuestion.question}</p>
+                      {currentQuestion && <><div className="mb-4 flex flex-wrap items-center gap-2 text-xs text-muted-foreground"><span className="font-medium text-foreground">{currentQuestion.subject}</span><span>·</span><span>{currentQuestion.syllabusTopic ?? currentQuestion.topic}</span></div><div className="mb-4 flex flex-wrap gap-2 text-xs"><span className="rounded-sm border border-border bg-secondary px-2 py-1 text-secondary-foreground">{questionTypeLabel(currentQuestion)}</span>{currentQuestion.cognitiveSkill && <span className="rounded-sm border border-border px-2 py-1 text-muted-foreground">{currentQuestion.cognitiveSkill}</span>}</div><p className="whitespace-pre-line text-[15px] leading-7 sm:text-base">{currentQuestion.question}</p>
                         <div className="mt-6 grid gap-2">{currentQuestion.options.map((option, index) => {
                           const selected = answers[String(questionIndex)] === index;
                           return <Button key={`${questionIndex}-${option}`} variant="outline" aria-pressed={selected} className={`answer-choice h-auto min-h-12 w-full justify-start whitespace-normal px-3 py-3 text-left ${selected ? "answer-choice-selected" : ""}`} onClick={() => selectAnswer(index)}><span className="answer-letter mr-1 flex size-7 shrink-0 items-center justify-center rounded-full border border-border text-xs font-semibold">{String.fromCharCode(65 + index)}</span><span className="leading-5">{option}</span>{selected && <Check className="ml-auto size-4 shrink-0 text-primary" />}</Button>;
@@ -462,7 +478,7 @@ export function LearningDashboard() {
                   })}</div></section>
                 </aside>
               </div>
-            ) : <ProgressView dates={heatmapDates} progress={progress} completedDays={completedDays} allAnswered={allAnswered} accuracy={accuracy} onExport={exportBackup} onImport={() => fileInput.current?.click()} onDate={openDate} />}
+            ) : activeView === "briefing" ? <section aria-label="Daily current affairs briefing"><h2 className="editorial-title mb-5 text-3xl">Daily briefing.</h2>{activeQuiz?.briefing.length ? <div className="divide-y divide-border">{activeQuiz.briefing.map((item) => <article key={item.title} className="py-5"><div className="mb-2 flex flex-wrap gap-2 text-xs text-muted-foreground"><span className="font-semibold text-primary">{item.importance} priority</span><span>{item.subject} · {item.syllabusTopic}</span></div><h3 className="text-lg font-semibold">{item.title}</h3><p className="mt-3 text-sm leading-7">{item.summary}</p><ul className="mt-3 list-disc space-y-2 pl-5 text-sm leading-6">{item.keyPoints.map((point) => <li key={point}>{point}</li>)}</ul>{item.pyqTheme && <p className="mt-3 text-xs text-muted-foreground">PYQ theme: {item.pyqTheme}</p>}<div className="mt-3 flex flex-wrap gap-3">{item.sources.map((source) => <a key={source.url} href={source.url} target="_blank" rel="noreferrer" className="text-xs text-primary underline">{source.title}</a>)}</div></article>)}</div> : <p className="border-y border-border py-8 text-sm text-muted-foreground">No published briefing for this date yet.</p>}</section> : <><ProgressView dates={heatmapDates} progress={progress} completedDays={completedDays} allAnswered={allAnswered} accuracy={accuracy} onExport={exportBackup} onImport={() => fileInput.current?.click()} onDate={openDate} /><div className="mt-8 grid gap-8 md:grid-cols-2"><AccuracyTable title="Accuracy by question type" rows={typeAccuracy} /><AccuracyTable title="Accuracy by syllabus topic" rows={topicAccuracy} /></div></>}
           </section>
 
           <aside className="min-w-0 border-t border-border pt-6 xl:border-l xl:border-t-0 xl:pl-8 xl:pt-0">
@@ -489,6 +505,10 @@ export function LearningDashboard() {
       </Dialog>
     </div>
   );
+}
+
+function AccuracyTable({ title, rows }: { title: string; rows: ReturnType<typeof accuracyBreakdown> }) {
+  return <section className="min-w-0 border-t border-border pt-5"><h3 className="mb-3 text-sm font-semibold">{title}</h3>{rows.length ? <div className="divide-y divide-border">{rows.map((row) => <div key={row.label} className="flex items-center justify-between gap-3 py-3 text-xs"><span className="min-w-0 break-words">{row.label}</span><span className="shrink-0 text-right"><strong className="text-sm">{row.accuracy}%</strong><span className="ml-2 text-muted-foreground">{row.correct}/{row.attempted}</span></span></div>)}</div> : <p className="text-xs text-muted-foreground">No classified attempts yet.</p>}</section>;
 }
 
 function ProgressView({ dates, progress, completedDays, allAnswered, accuracy, onExport, onImport, onDate }: {

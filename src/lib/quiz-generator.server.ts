@@ -1,55 +1,18 @@
-import {
-  GatewayError,
-  PaymentRequiredError,
-  PermissionDeniedError,
-  RateLimitError,
-  streamChatCompletion,
-} from "@lovable.dev/ai-gateway";
-import { QuizQuestionsSchema, type QuizGenerationResult } from "@/lib/quiz-domain";
+import { GeneratedPaperSchema, type QuizGenerationResult } from "@/lib/quiz-domain";
+import { researchNews } from "@/lib/news-research";
+import { dailyPaperPrompt } from "@/lib/quiz-prompt";
 
-const MODEL = "google/gemini-3.8-flash" as const;
-const FEEDS = [
-  "https://www.thehindu.com/news/national/feeder/default.rss",
-  "https://www.thehindu.com/business/Economy/feeder/default.rss",
-  "https://www.thehindu.com/sci-tech/energy-and-environment/feeder/default.rss",
-];
+const MODEL = "gemini-pro-latest";
+const GATEWAY_URL = "https://connector-gateway.lovable.dev/udc_google_ai_studio_upsc_daily";
 
-async function headlines(): Promise<Array<{ title: string; url: string }>> {
-  const items: Array<{ title: string; url: string }> = [];
-  for (const feed of FEEDS) {
-    try {
-      const xml = await (await fetch(feed)).text();
-      for (const m of xml.matchAll(/<item>[\s\S]*?<title>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/title>[\s\S]*?<link>([\s\S]*?)<\/link>/g)) {
-        const title = (m[1] ?? "").trim();
-        const url = (m[2] ?? "").trim();
-        if (title && url.startsWith("https://")) items.push({ title, url });
-        if (items.length >= 36) break;
-      }
-    } catch (e) {
-      console.error("RSS fetch failed", feed, e);
-    }
-  }
-  return items;
-}
-
-function extractJson(text: string): unknown {
-  const start = text.indexOf("[");
-  const end = text.lastIndexOf("]");
-  if (start < 0 || end < start) throw new Error("No JSON array in model output");
-  return JSON.parse(text.slice(start, end + 1));
-}
-
-function classify(error: unknown): string {
-  if (error instanceof PaymentRequiredError) return "credit_or_policy";
-  if (error instanceof PermissionDeniedError) return "provider_denied";
-  if (error instanceof RateLimitError) return "rate_limit";
-  if (error instanceof GatewayError && error.outcome === "unknown") return "unknown_outcome";
-  return "transient";
+class GenerationError extends Error {
+  constructor(message: string, public kind: string) { super(message); }
 }
 
 export async function runDailyQuizGeneration(quizDate: string, opts: { manual: boolean }): Promise<QuizGenerationResult> {
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
   const existing = await supabaseAdmin.from("daily_quizzes").select("quiz_date").eq("quiz_date", quizDate).maybeSingle();
+  if (existing.error) throw new Error(existing.error.message);
   if (existing.data) return { status: "ready", quiz: null, message: "Today's paper is ready.", pauseReason: null };
 
   const { data: claimed, error: claimError } = await supabaseAdmin.rpc("claim_daily_quiz_run", {
@@ -65,30 +28,41 @@ export async function runDailyQuizGeneration(quizDate: string, opts: { manual: b
   }
 
   try {
-    const news = await headlines();
-    const newsList = news.length ? news.map((n, i) => `${i + 1}. ${n.title} — ${n.url}`).join("\n") : "No headlines available; use static UPSC syllabus topics with official https sources.";
-    const stream = await streamChatCompletion({
-      model: MODEL,
-      messages: [
-        { role: "system", content: "You are a senior UPSC Civil Services Prelims paper setter. Return only JSON." },
-        { role: "user", content: `Create exactly 10 UPSC Prelims-style MCQs for ${quizDate}, linked to these headlines where relevant:\n${newsList}\n\nRules: at least 5 statement-based questions ("Consider the following statements... How many/Which is/are correct?"), each with 4 options and exactly one correct. Mix GS1, GS2, GS3 and GS4. Explanations of 2–4 sentences covering why each statement is right or wrong. Output a JSON array of objects with keys: gs ("GS1"|"GS2"|"GS3"|"GS4"), subject, topic, question, options (4 strings), answer (0-3 index), explanation, source {title, url (https)}.` },
-      ],
-      response_format: { type: "json_object" },
+    const gatewayKey = process.env["LOVABLE_API_KEY"];
+    const connectionKey = process.env["UDC_GOOGLE_AI_STUDIO_UPSC_DAILY_API_KEY"];
+    if (!gatewayKey || !connectionKey) throw new GenerationError("Google AI Studio is not connected.", "provider_denied");
+    const news = await researchNews();
+    if (news.length < 3) throw new GenerationError("Not enough recent source reporting; today's briefing was not fabricated.", "transient");
+    const response = await fetch(`${GATEWAY_URL}/v1beta/models/${MODEL}:generateContent`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${gatewayKey}`, "X-Connection-Api-Key": connectionKey, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [{ role: "user", parts: [{ text: dailyPaperPrompt(quizDate, news) }] }],
+        generationConfig: { responseMimeType: "application/json", maxOutputTokens: 20000 },
+      }),
+      signal: AbortSignal.timeout(180000),
     });
-    let text = "";
-    for await (const event of stream) {
-      if ("choices" in event) for (const c of event.choices) text += c.delta.content ?? "";
+    if (!response.ok) {
+      const details = await response.text();
+      console.error(`Google AI Studio failed [${response.status}]: ${details}`);
+      const kind = response.status === 429 ? "rate_limit" : response.status === 401 || response.status === 403 ? "provider_denied" : response.status === 402 ? "credit_or_policy" : "transient";
+      throw new GenerationError(`Google AI Studio returned ${response.status}: ${details.slice(0, 1600)}`, kind);
     }
-    let parsedRaw = extractJson(text.includes("[") ? text : `[${text}]`);
-    if (!Array.isArray(parsedRaw) && parsedRaw && typeof parsedRaw === "object") parsedRaw = Object.values(parsedRaw)[0];
-    const questions = QuizQuestionsSchema.parse(parsedRaw);
-    const { error } = await supabaseAdmin.rpc("complete_daily_quiz_run", { _quiz_date: quizDate, _questions: questions, _model: MODEL });
+    const output = await response.json() as { candidates?: Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean }> }; finishReason?: string }> };
+    const candidate = output.candidates?.[0];
+    if (candidate?.finishReason !== "STOP") throw new GenerationError("Gemini did not finish a complete paper.", "unknown_outcome");
+    const text = candidate.content?.parts?.filter((part) => !part.thought).map((part) => part.text ?? "").join("") ?? "";
+    const paper = GeneratedPaperSchema.parse(JSON.parse(text));
+    const allowedUrls = new Set(news.map((item) => item.url));
+    const sourceUrls = [...paper.questions.map((question) => question.source.url), ...paper.briefing.flatMap((item) => item.sources.map((source) => source.url))];
+    if (sourceUrls.some((url) => !allowedUrls.has(url))) throw new GenerationError("Generated citations were not present in the research sources.", "transient");
+    const { error } = await supabaseAdmin.rpc("complete_daily_quiz_run", { _quiz_date: quizDate, _questions: paper.questions, _briefing: paper.briefing, _model: MODEL });
     if (error) throw new Error(error.message);
     return { status: "ready", quiz: null, message: "Today's paper is ready.", pauseReason: null };
   } catch (error) {
     console.error("Daily quiz generation failed", error);
-    const kind = classify(error);
+    const kind = error instanceof GenerationError ? error.kind : "transient";
     await supabaseAdmin.rpc("fail_daily_quiz_run", { _quiz_date: quizDate, _failure_kind: kind });
-    return { status: "error", quiz: null, message: kind === "credit_or_policy" ? "AI credits are needed to generate today's paper." : "Couldn't prepare today's paper. Using the practice set.", pauseReason: kind };
+    return { status: "error", quiz: null, message: error instanceof GenerationError ? error.message : "Couldn't validate or save today's paper. The practice set is still available.", pauseReason: kind };
   }
 }

@@ -16,5 +16,5 @@ export const PRACTICE_QUESTIONS: QuizQuestion[] = [
 ];
 
 export function practiceQuiz(date: string): DailyQuiz {
-  return { quiz_date: date, questions: PRACTICE_QUESTIONS, model: "practice-set", generated_at: `${date}T00:00:00.000Z` };
+  return { quiz_date: date, questions: PRACTICE_QUESTIONS, briefing: [], model: "practice-set", generated_at: `${date}T00:00:00.000Z` };
 }

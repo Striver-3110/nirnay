@@ -10,7 +10,7 @@ const DateInput = z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) });
 
 export const getDailyQuiz = createServerFn({ method: "GET" })
   .inputValidator((input: unknown) => DateInput.parse(input))
-  .handler(async ({ data }): Promise<{ quiz: DailyQuiz; isPractice: boolean; available: string[] }> => {
+  .handler(async ({ data }): Promise<{ quiz: DailyQuiz; isPractice: boolean; available: string[]; archive: DailyQuiz[] }> => {
     const key = process.env["SUPABASE_PUBLISHABLE_KEY"]!;
     const sb = createClient<Database>(process.env["SUPABASE_URL"]!, key, {
       auth: { persistSession: false, autoRefreshToken: false },
@@ -24,13 +24,17 @@ export const getDailyQuiz = createServerFn({ method: "GET" })
       },
     });
     const [row, list] = await Promise.all([
-      sb.from("daily_quizzes").select("quiz_date,questions,model,generated_at").eq("quiz_date", data.date).maybeSingle(),
-      sb.from("daily_quizzes").select("quiz_date").order("quiz_date", { ascending: false }).limit(60),
+      sb.from("daily_quizzes").select("quiz_date,questions,briefing,model,generated_at").eq("quiz_date", data.date).maybeSingle(),
+      sb.from("daily_quizzes").select("quiz_date,questions,briefing,model,generated_at").order("quiz_date", { ascending: false }).limit(90),
     ]);
     const available = (list.data ?? []).map((r) => r.quiz_date);
+    const archive = (list.data ?? []).flatMap((paper) => {
+      const validated = DailyQuizSchema.safeParse(paper);
+      return validated.success ? [validated.data] : [];
+    });
     const parsed = row.data ? DailyQuizSchema.safeParse(row.data) : null;
-    if (parsed?.success) return { quiz: parsed.data, isPractice: false, available };
-    return { quiz: practiceQuiz(data.date), isPractice: true, available };
+    if (parsed?.success) return { quiz: parsed.data, isPractice: false, available, archive };
+    return { quiz: practiceQuiz(data.date), isPractice: true, available, archive };
   });
 
 export const generateTodayQuiz = createServerFn({ method: "POST" })
