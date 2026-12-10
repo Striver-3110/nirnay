@@ -34,3 +34,4 @@ use the editor.
 - Run daily research and Gemini generation through the linked server-side connector; validate question and briefing payloads before saving so the learner interface only consumes typed, public paper data.
 - Hydrate learner progress only when the authenticated identity initializes, preserving intervening local edits and serializing saves so stale reads or writes cannot erase answers.
 - Treat generated content as practice, not verified exact PYQs; require taxonomy metadata and citations from fetched news sources before storing a paper and briefing together.
+- Prefer Gemini Flash Lite for daily generation, retry one transient 503 once, then try latest Gemini Flash only; avoid Pro fallback to keep provider costs low.

@@ -2,11 +2,33 @@ import { GeneratedPaperSchema, type QuizGenerationResult } from "@/lib/quiz-doma
 import { researchNews } from "@/lib/news-research";
 import { dailyPaperPrompt } from "@/lib/quiz-prompt";
 
-export const DAILY_GENERATION_MODEL = "gemini-flash-latest";
+export const DAILY_GENERATION_MODEL = "gemini-flash-lite-latest";
+export const FALLBACK_GENERATION_MODEL = "gemini-flash-latest";
+export const GENERATION_RETRY_DELAY_MS = 1000;
+export const GENERATION_REQUEST_TIMEOUT_MS = 105_000;
 const GATEWAY_URL = "https://connector-gateway.lovable.dev/udc_google_ai_studio_upsc_daily";
 
 class GenerationError extends Error {
   constructor(message: string, public kind: string) { super(message); }
+}
+
+type ProviderResponse = { status: number; ok: boolean };
+
+export async function requestWithFallback<T extends ProviderResponse>(
+  request: (model: string) => Promise<T>,
+  wait: (milliseconds: number) => Promise<void> = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)),
+): Promise<{ model: string; response: T }> {
+  let model = DAILY_GENERATION_MODEL;
+  let response = await request(model);
+  if (response.status === 503) {
+    await wait(GENERATION_RETRY_DELAY_MS);
+    response = await request(model);
+    if (response.status === 503) {
+      model = FALLBACK_GENERATION_MODEL;
+      response = await request(model);
+    }
+  }
+  return { model, response };
 }
 
 export async function runDailyQuizGeneration(quizDate: string, opts: { manual: boolean }): Promise<QuizGenerationResult> {
@@ -33,18 +55,23 @@ export async function runDailyQuizGeneration(quizDate: string, opts: { manual: b
     if (!gatewayKey || !connectionKey) throw new GenerationError("Google AI Studio is not connected.", "provider_denied");
     const news = await researchNews();
     if (news.length < 3) throw new GenerationError("Not enough recent source reporting; today's briefing was not fabricated.", "transient");
-    const response = await fetch(`${GATEWAY_URL}/v1beta/models/${DAILY_GENERATION_MODEL}:generateContent`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${gatewayKey}`, "X-Connection-Api-Key": connectionKey, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contents: [{ role: "user", parts: [{ text: dailyPaperPrompt(quizDate, news) }] }],
-        generationConfig: { responseMimeType: "application/json", maxOutputTokens: 20000 },
-      }),
-      signal: AbortSignal.timeout(180000),
+    const prompt = dailyPaperPrompt(quizDate, news);
+    const generation = await requestWithFallback(async (model) => {
+      const response = await fetch(`${GATEWAY_URL}/v1beta/models/${model}:generateContent`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${gatewayKey}`, "X-Connection-Api-Key": connectionKey, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ role: "user", parts: [{ text: prompt }] }],
+          generationConfig: { responseMimeType: "application/json", maxOutputTokens: 20000 },
+        }),
+        signal: AbortSignal.timeout(GENERATION_REQUEST_TIMEOUT_MS),
+      });
+      const details = response.ok ? "" : await response.text();
+      if (!response.ok) console.error(`Google AI Studio failed [${response.status}] on ${model}: ${details}`);
+      return { response, details };
     });
+    const { response, details, model } = generation;
     if (!response.ok) {
-      const details = await response.text();
-      console.error(`Google AI Studio failed [${response.status}]: ${details}`);
       const kind = response.status === 429 ? "rate_limit" : response.status === 401 || response.status === 403 ? "provider_denied" : response.status === 402 ? "credit_or_policy" : "transient";
       throw new GenerationError(`Google AI Studio returned ${response.status}: ${details.slice(0, 1600)}`, kind);
     }
@@ -56,7 +83,7 @@ export async function runDailyQuizGeneration(quizDate: string, opts: { manual: b
     const allowedUrls = new Set(news.map((item) => item.url));
     const sourceUrls = [...paper.questions.map((question) => question.source.url), ...paper.briefing.flatMap((item) => item.sources.map((source) => source.url))];
     if (sourceUrls.some((url) => !allowedUrls.has(url))) throw new GenerationError("Generated citations were not present in the research sources.", "transient");
-    const { error } = await supabaseAdmin.rpc("complete_daily_quiz_run", { _quiz_date: quizDate, _questions: paper.questions, _briefing: paper.briefing, _model: DAILY_GENERATION_MODEL });
+    const { error } = await supabaseAdmin.rpc("complete_daily_quiz_run", { _quiz_date: quizDate, _questions: paper.questions, _briefing: paper.briefing, _model: model });
     if (error) throw new Error(error.message);
     return { status: "ready", quiz: null, message: "Today's paper is ready.", pauseReason: null };
   } catch (error) {
