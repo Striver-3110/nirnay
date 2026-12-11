@@ -75,7 +75,8 @@ export async function runDailyQuizGeneration(quizDate: string, opts: { manual: b
       if (!response.ok) console.error(`Groq generation failed [${response.status}] on ${model}: ${details}`);
       return { status: response.status, ok: response.ok, response, details };
     });
-    const { response, details, model } = generation;
+    const { response: providerResult, model } = generation;
+    const { response, details } = providerResult;
     if (!response.ok) {
       const kind = response.status === 429 ? "rate_limit" : response.status === 401 || response.status === 403 ? "provider_denied" : response.status === 402 ? "credit_or_policy" : isRetryableProviderStatus(response.status) ? "transient" : "provider_denied";
       throw new GenerationError(`Groq returned ${response.status}: ${details.slice(0, 1600)}`, kind);
